@@ -230,14 +230,21 @@ fn read_request(stream: UnixStream) -> Option<Request> {
 pub fn send(dir: &Path, command: Command) -> anyhow::Result<Option<Reply>> {
     let stream = match UnixStream::connect(dir.join(SOCKET)) {
         Ok(stream) => stream,
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
-            return Ok(None);
-        }
+        Err(e) if nothing_listening(&e) => return Ok(None),
         Err(e) => return Err(e).context("talking to the running omma"),
     };
     exchange(&stream, command)
         .context("talking to the running omma")
         .map(Some)
+}
+
+/// whether connecting failed because no instance listens on the socket
+fn nothing_listening(e: &io::Error) -> bool {
+    // Windows answers a socket file that's missing, or left by an instance that's gone, with
+    // WSAENETDOWN
+    const WSAENETDOWN: i32 = 10050;
+    matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused)
+        || (cfg!(windows) && e.raw_os_error() == Some(WSAENETDOWN))
 }
 
 fn exchange(mut stream: &UnixStream, command: Command) -> anyhow::Result<Reply> {

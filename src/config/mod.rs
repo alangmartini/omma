@@ -989,12 +989,17 @@ mod tests {
         assert_eq!(keys.warning_postpone, Some("ctrl+p".parse().unwrap()));
         assert_eq!(Keybindings::default().warning_skip, None);
 
+        let needs = if cfg!(windows) {
+            "ctrl or win"
+        } else {
+            "cmd or ctrl"
+        };
         for spec in ["space", "shift+s", "alt+s"] {
             assert_eq!(
                 rejects(&format!("[keybindings]\nwarning_skip = \"{spec}\"\n")),
                 format!(
                     "line 2: keybindings.warning_skip: `{spec}` works from any app, so it needs \
-                     cmd or ctrl"
+                     {needs}"
                 )
             );
         }
@@ -1099,7 +1104,8 @@ mod tests {
     #[test]
     fn images_resolve_at_load_and_must_exist() {
         let image = |path: &str, home: Option<&Path>| {
-            let text = format!("[[short_breaks]]\nname = \"Blink\"\nimage = \"{path}\"\n");
+            // a literal string, so a Windows path's backslashes aren't escapes
+            let text = format!("[[short_breaks]]\nname = \"Blink\"\nimage = '{path}'\n");
             Config::parse(&text, home).map(|cfg| {
                 let queue = crate::queue::BreakQueue::new(&cfg.schedule.breaks, false, UNIX_EPOCH);
                 queue.peek(BreakType::Short).image.clone()
@@ -1223,7 +1229,8 @@ mod tests {
         let home = TempDir::new("readme");
         std::fs::create_dir_all(home.0.join("Pictures")).unwrap();
         std::fs::write(home.0.join("Pictures/trail.jpg"), b"").unwrap();
-        let readme = include_str!("../../README.md");
+        // a checkout with CRLF line endings, as git gives on Windows, reads the same
+        let readme = include_str!("../../README.md").replace("\r\n", "\n");
         let examples: Vec<&str> = readme
             .split("```toml\n")
             .skip(1)
