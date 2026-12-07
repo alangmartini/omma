@@ -116,6 +116,42 @@ impl Fallback {
     }
 }
 
+/// the log file, `%LOCALAPPDATA%\omma\omma.log`. it starts over once it passes 1 MB.
+fn log_path() -> Option<PathBuf> {
+    crate::ipc::runtime_dir().map(|dir| dir.join("omma.log"))
+}
+
+/// appends a timestamped line to the log file. a failed write is dropped.
+pub fn log_to_file(args: std::fmt::Arguments) {
+    use std::io::Write as _;
+    let Some(path) = log_path() else {
+        return;
+    };
+    let too_big = std::fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(!too_big)
+        .write(true)
+        .truncate(too_big)
+        .open(&path);
+    if let Ok(mut file) = file {
+        // SAFETY: no arguments
+        let t = unsafe { GetLocalTime() };
+        let _ = writeln!(
+            file,
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03} [{}] {args}",
+            t.wYear,
+            t.wMonth,
+            t.wDay,
+            t.wHour,
+            t.wMinute,
+            t.wSecond,
+            t.wMilliseconds,
+            std::process::id()
+        );
+    }
+}
+
 /// Windows 10 1803 or later, for AF_UNIX sockets. older systems fail to bind and say so.
 pub fn check_system() -> anyhow::Result<()> {
     Ok(())
@@ -146,6 +182,7 @@ pub fn run(
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
 
+    log!("starting, pid {}", std::process::id());
     let window = make_message_window()?;
     overlay::register(window);
 
@@ -169,6 +206,7 @@ pub fn run(
     if let Some(mut app) = APP.with(|cell| cell.borrow_mut().take()) {
         app.shut_down();
     }
+    log!("quit");
     // the client's connection closes here, after the icon is gone
     QUIT_REQUEST.with(|r| r.borrow_mut().take());
     Ok(())
@@ -413,6 +451,8 @@ struct App {
     suppressed: Option<String>,
     shown: Shown,
     animating: bool,
+    /// when the last tick ran, to log stalls
+    last_tick: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -458,6 +498,7 @@ impl App {
             suppressed: None,
             shown: Shown::default(),
             animating: false,
+            last_tick: None,
         }
     }
 
@@ -488,6 +529,16 @@ impl App {
     }
 
     fn on_tick(&mut self, now: SystemTime) {
+        let clock = Instant::now();
+        if let Some(last) = self.last_tick
+            && clock.duration_since(last) > Duration::from_secs(3)
+        {
+            log!(
+                "the main thread missed ticks for {:.1} s",
+                clock.duration_since(last).as_secs_f32()
+            );
+        }
+        self.last_tick = Some(clock);
         for request in self.ipc.drain() {
             let event = self.handle_request(now, request);
             self.react(now, event);
@@ -629,6 +680,7 @@ impl App {
     }
 
     fn handle_event(&mut self, now: SystemTime, event: Event) {
+        log!("event: {event:?}");
         let sounds = &self.config.sounds;
         match event {
             Event::Warn => {
@@ -702,6 +754,11 @@ impl App {
                 let anchor = tray::rect(self.window);
                 self.pre_break_dialog
                     .show(remaining.unwrap_or(0), buttons, anchor);
+                log!(
+                    "warning: {} s, tray icon at {anchor:?}, shown: {}",
+                    remaining.unwrap_or(0),
+                    self.pre_break_dialog.is_visible()
+                );
                 self.shown.countdown = remaining;
                 self.set_animating(true);
             } else {
@@ -717,6 +774,12 @@ impl App {
                 let built =
                     self.break_screen
                         .show(self.core.current(), remaining.unwrap_or(0), buttons);
+                log!(
+                    "break: \"{}\" {} s, screens: {}",
+                    self.core.current().name,
+                    remaining.unwrap_or(0),
+                    self.break_screen.screens()
+                );
                 if let Some(built) = built {
                     let built_at = SystemTime::now();
                     self.core.start_countdown_at(now, built_at + built.settling);
@@ -730,6 +793,7 @@ impl App {
             } else {
                 self.break_keys.release(self.window);
                 self.break_screen.hide();
+                log!("break screen closed: {}", self.core.status_text(now));
             }
             self.set_animating(true);
         }

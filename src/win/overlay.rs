@@ -231,7 +231,7 @@ unsafe extern "system" fn overlay_proc(
 /// a topmost, layered window that never takes focus and has no taskbar button
 fn make_window(r: RECT) -> Option<HWND> {
     // SAFETY: the class is registered by `register`; the window is destroyed by its owner
-    unsafe {
+    let made = unsafe {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             CLASS,
@@ -246,8 +246,11 @@ fn make_window(r: RECT) -> Option<HWND> {
             GetModuleHandleW(None).ok().map(Into::into),
             None,
         )
+    };
+    if let Err(e) = &made {
+        log!("can't make an overlay window at {r:?}: {e}");
     }
-    .ok()
+    made.ok()
 }
 
 fn show(window: HWND) {
@@ -617,6 +620,7 @@ impl PreBreakDialog {
             return;
         };
         let Some(surface) = Surface::new(window, width, height) else {
+            log!("can't draw the warning ({width}x{height})");
             destroy(window);
             return;
         };
@@ -896,6 +900,7 @@ impl BreakScreen {
                 continue;
             };
             let Some(surface) = Surface::new(window, w, h) else {
+                log!("can't draw the break screen ({w}x{h})");
                 destroy(window);
                 continue;
             };
@@ -931,6 +936,18 @@ impl BreakScreen {
 
     pub fn is_visible(&self) -> bool {
         !self.overlays.is_empty()
+    }
+
+    /// each overlay's place and scale, for the log
+    pub fn screens(&self) -> String {
+        self.overlays
+            .iter()
+            .map(|o| {
+                let (w, h) = o.surface.size();
+                format!("{w}x{h} at {:?} x{}", o.origin, o.scale)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     /// whether the buttons are up and take their keys
