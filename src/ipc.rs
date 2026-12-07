@@ -4,7 +4,9 @@
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -13,6 +15,8 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
+#[cfg(windows)]
+use uds_windows::{UnixListener, UnixStream};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -86,10 +90,22 @@ pub type Reply = Result<String, String>;
 
 /// `~/Library/Application Support/omma`, where the running instance keeps its lock file and
 /// socket. None when the home directory isn't an absolute path.
+#[cfg(not(windows))]
 pub fn runtime_dir() -> Option<PathBuf> {
     std::env::home_dir()
         .filter(|home| home.is_absolute())
         .map(|home| home.join("Library/Application Support/omma"))
+}
+
+/// `%LOCALAPPDATA%\omma`, where the running instance keeps its lock file and socket. the
+/// folder is the user's own, so the socket in it is too. None when LOCALAPPDATA isn't an
+/// absolute path.
+#[cfg(windows)]
+pub fn runtime_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("omma"))
 }
 
 const LOCK_FILE: &str = "omma.lock";
@@ -115,7 +131,11 @@ pub struct Server {
 /// takes the instance lock in `dir`, creating `dir` if needed, and listens on the socket
 /// there. None when another instance holds the lock.
 pub fn bind(dir: &Path) -> io::Result<Option<Server>> {
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(dir)?;
     let lock = OpenOptions::new()
         .create(true)
         .write(true)
@@ -262,6 +282,7 @@ fn decode(response: &str) -> Option<Reply> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -275,7 +296,11 @@ mod tests {
         fn new() -> Scratch {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let dir = PathBuf::from(format!("/tmp/omma-test-{}-{n}", std::process::id()));
+            #[cfg(unix)]
+            let base = PathBuf::from("/tmp");
+            #[cfg(windows)]
+            let base = std::env::temp_dir();
+            let dir = base.join(format!("omma-test-{}-{n}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             Scratch(dir)
         }
@@ -287,6 +312,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn bind_creates_a_private_directory() {
         let scratch = Scratch::new();

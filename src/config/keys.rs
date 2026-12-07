@@ -74,7 +74,7 @@ fn takes_shift(key: Key) -> bool {
 /// sets the modifier `name` stands for; false when it stands for none
 fn set_modifier(mods: &mut Mods, name: &str) -> bool {
     let held = match name {
-        "cmd" | "command" | "super" | "meta" => &mut mods.cmd,
+        "cmd" | "command" | "super" | "meta" | "win" | "windows" => &mut mods.cmd,
         "shift" => &mut mods.shift,
         "alt" | "option" | "opt" => &mut mods.alt,
         "ctrl" | "control" => &mut mods.ctrl,
@@ -172,7 +172,11 @@ pub(super) fn optional_global<'de, D: Deserializer<'de>>(
     let spec = optional(de)?;
     let error = match spec {
         Some(spec) if !spec.mods.cmd && !spec.mods.ctrl => {
-            format!("`{spec}` works from any app, so it needs cmd or ctrl")
+            if cfg!(windows) {
+                format!("`{spec}` works from any app, so it needs ctrl or win")
+            } else {
+                format!("`{spec}` works from any app, so it needs cmd or ctrl")
+            }
         }
         Some(KeySpec {
             key: Key::Char(c), ..
