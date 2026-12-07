@@ -716,7 +716,7 @@ impl Warning {
             RowStyle {
                 height: WARN_BUTTON_H,
                 gap: 8.0,
-                padding: 24.0,
+                padding: 32.0,
                 min: 0.0,
             },
             s,
@@ -815,9 +815,9 @@ const BUTTON_H: f32 = 40.0;
 /// the buttons appear this long after the screen does, and then take clicks and keys. a key
 /// the user was typing as the break began doesn't skip it.
 pub const BUTTONS_AFTER: Duration = Duration::from_millis(1140);
-/// the backdrop with no image: dark enough to rest the eyes, light enough to see where
-/// you are
-const SCRIM: Color = (0.04, 0.05, 0.08, 0.86);
+/// the backdrop with no image. Windows can't blur what's behind a layered window the way
+/// macOS does, so the scrim is darker to keep the desktop from competing with the break
+const SCRIM: Color = (0.03, 0.04, 0.06, 0.94);
 const IMAGE_OPACITY: f32 = 0.75;
 
 /// a break screen that `show` put up
