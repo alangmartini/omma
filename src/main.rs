@@ -1,15 +1,22 @@
-#[cfg(not(target_os = "macos"))]
-compile_error!("omma supports macOS only");
+#[cfg(not(any(target_os = "macos", windows)))]
+compile_error!("omma supports macOS and Windows only");
 
 /// writes `omma: <message>` to the running app's stderr and drops a failed write. eprintln!
 /// would panic once the terminal that started omma is closed.
+/// on Windows the line also goes to the log file, since the app usually has no console.
 macro_rules! log {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
         let _ = writeln!(std::io::stderr(), "omma: {}", format_args!($($arg)*));
+        #[cfg(windows)]
+        $crate::app::log_to_file(format_args!($($arg)*));
     }};
 }
 
+#[cfg(target_os = "macos")]
+mod app;
+#[cfg(windows)]
+#[path = "win/mod.rs"]
 mod app;
 mod cli;
 mod config;

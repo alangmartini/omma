@@ -20,7 +20,10 @@ use crate::queue::{Break, BreakType, Breaks};
 use crate::scheduler::Settings;
 
 /// commented, and equal to `Config::default()`; written on first run
+#[cfg(not(windows))]
 pub const DEFAULT_CONFIG: &str = include_str!("default.toml");
+#[cfg(windows)]
+pub const DEFAULT_CONFIG: &str = include_str!("default-windows.toml");
 
 /// a config that passed every check
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +119,7 @@ pub struct DoNotDisturb {
 
 impl DoNotDisturb {
     /// whether a rule reads other apps' windows, which needs Accessibility permission
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn needs_accessibility(&self) -> bool {
         self.fullscreen || !self.window_titles.is_empty()
     }
@@ -316,8 +320,8 @@ impl Default for SmartPause {
 impl Default for SoundNames {
     fn default() -> Self {
         SoundNames {
-            pre_break: "Tink".into(),
-            post_break: "Glass".into(),
+            pre_break: DEFAULT_PRE_BREAK_SOUND.into(),
+            post_break: DEFAULT_POST_BREAK_SOUND.into(),
         }
     }
 }
@@ -454,11 +458,35 @@ fn image_path(path: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
+#[cfg(not(windows))]
+const DEFAULT_PRE_BREAK_SOUND: &str = "Tink";
+#[cfg(not(windows))]
+const DEFAULT_POST_BREAK_SOUND: &str = "Glass";
+#[cfg(windows)]
+const DEFAULT_PRE_BREAK_SOUND: &str = "Windows Notify System Generic";
+#[cfg(windows)]
+const DEFAULT_POST_BREAK_SOUND: &str = "chimes";
+
 /// the folders NSSound looks in for a sound by name, after the user's ~/Library/Sounds
+#[cfg(not(windows))]
 const SOUND_FOLDERS: [&str; 2] = ["/Library/Sounds", "/System/Library/Sounds"];
+
+/// the folders omma looks in for a sound by name on Windows
+#[cfg(windows)]
+pub fn sound_folders(home: Option<&Path>) -> Vec<PathBuf> {
+    let windir = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("windir"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    home.map(|home| home.join("Music").join("omma"))
+        .into_iter()
+        .chain([windir.join("Media")])
+        .collect()
+}
 
 /// None for "", else a sound file named `name` plus an extension in one of the folders.
 /// names are case-sensitive, as NSSound's are.
+#[cfg(not(windows))]
 fn sound(name: String, home: Option<&Path>) -> Result<Option<String>, String> {
     if name.is_empty() {
         return Ok(None);
@@ -479,6 +507,41 @@ fn sound(name: String, home: Option<&Path>) -> Result<Option<String>, String> {
             "there's no sound named `{name}` in ~/Library/Sounds, /Library/Sounds or \
              /System/Library/Sounds"
         ))
+    }
+}
+
+/// None for "", else a .wav file named `name` in one of the folders. names ignore case, as
+/// Windows file names do. the returned name is the file's full path.
+#[cfg(windows)]
+fn sound(name: String, home: Option<&Path>) -> Result<Option<String>, String> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let wanted = name.to_lowercase();
+    let found = sound_folders(home)
+        .into_iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .flatten()
+        .map(|file| file.path())
+        .find(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+                && path
+                    .file_stem()
+                    .and_then(OsStr::to_str)
+                    .is_some_and(|stem| stem.to_lowercase() == wanted)
+        });
+    match found {
+        Some(path) => Ok(Some(path.to_string_lossy().into_owned())),
+        // Windows Server and trimmed-down installs may lack the default sounds. the defaults
+        // must always load, so a missing default plays nothing instead of being an error.
+        None if [DEFAULT_PRE_BREAK_SOUND, DEFAULT_POST_BREAK_SOUND].contains(&name.as_str()) => {
+            Ok(None)
+        }
+        None => Err(format!(
+            "there's no sound named `{name}` in ~\\Music\\omma or C:\\Windows\\Media"
+        )),
     }
 }
 
@@ -642,11 +705,27 @@ impl std::error::Error for ConfigError {}
 
 /// `$XDG_CONFIG_HOME/omma/config.toml`, else `~/.config/omma/config.toml`. None when neither
 /// is an absolute path.
+#[cfg(not(windows))]
 pub fn config_path() -> Option<PathBuf> {
     config_path_from(std::env::var_os("XDG_CONFIG_HOME"), std::env::home_dir())
 }
 
+/// `$XDG_CONFIG_HOME\omma\config.toml` when it's set, else `%APPDATA%\omma\config.toml`.
+/// None when neither is an absolute path.
+#[cfg(windows)]
+pub fn config_path() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or(appdata)
+        .map(|base| base.join("omma").join("config.toml"))
+}
+
 /// the XDG base directory spec says to ignore an empty or relative `XDG_CONFIG_HOME`
+#[cfg_attr(windows, allow(dead_code))]
 fn config_path_from(xdg_config_home: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
     let base = xdg_config_home
         .map(PathBuf::from)
@@ -910,12 +989,17 @@ mod tests {
         assert_eq!(keys.warning_postpone, Some("ctrl+p".parse().unwrap()));
         assert_eq!(Keybindings::default().warning_skip, None);
 
+        let needs = if cfg!(windows) {
+            "ctrl or win"
+        } else {
+            "cmd or ctrl"
+        };
         for spec in ["space", "shift+s", "alt+s"] {
             assert_eq!(
                 rejects(&format!("[keybindings]\nwarning_skip = \"{spec}\"\n")),
                 format!(
                     "line 2: keybindings.warning_skip: `{spec}` works from any app, so it needs \
-                     cmd or ctrl"
+                     {needs}"
                 )
             );
         }
@@ -1020,7 +1104,8 @@ mod tests {
     #[test]
     fn images_resolve_at_load_and_must_exist() {
         let image = |path: &str, home: Option<&Path>| {
-            let text = format!("[[short_breaks]]\nname = \"Blink\"\nimage = \"{path}\"\n");
+            // a literal string, so a Windows path's backslashes aren't escapes
+            let text = format!("[[short_breaks]]\nname = \"Blink\"\nimage = '{path}'\n");
             Config::parse(&text, home).map(|cfg| {
                 let queue = crate::queue::BreakQueue::new(&cfg.schedule.breaks, false, UNIX_EPOCH);
                 queue.peek(BreakType::Short).image.clone()
@@ -1049,9 +1134,10 @@ mod tests {
             "image for \"Blink\": `tray-icon.svg` must be an absolute path or start with ~/"
         );
         // a directory isn't an image
-        assert!(err("~/src", Some(home())).ends_with("/src"));
+        assert!(err("~/src", Some(home())).ends_with(&format!("{}src", std::path::MAIN_SEPARATOR)));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn a_sound_is_a_name_that_exists_or_empty_for_none() {
         let sounds = |text: &str, home: &Path| {
@@ -1087,10 +1173,46 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_sound_is_a_wav_file_that_exists_or_empty_for_none() {
+        let sounds = |text: &str, home: &Path| {
+            Config::parse(&format!("[sounds]\n{text}\n"), Some(home)).map(|cfg| cfg.sounds)
+        };
+        assert_eq!(
+            sounds("pre_break = \"\"\npost_break = \"\"", home()),
+            Ok(Sounds {
+                pre_break: None,
+                post_break: None,
+            })
+        );
+
+        let user = TempDir::new("sounds");
+        let folder = user.0.join("Music").join("omma");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Chime.wav"), b"").unwrap();
+        let found = Some(folder.join("Chime.wav").to_string_lossy().into_owned());
+        // Windows file names ignore case
+        for name in ["Chime", "chime"] {
+            assert_eq!(
+                sounds(&format!("pre_break = \"{name}\""), &user.0).map(|s| s.pre_break),
+                Ok(found.clone())
+            );
+        }
+
+        assert_eq!(
+            sounds("post_break = \"no such sound\"", &user.0)
+                .unwrap_err()
+                .to_string(),
+            "sounds.post_break: there's no sound named `no such sound` in ~\\Music\\omma or \
+             C:\\Windows\\Media"
+        );
+    }
+
     #[test]
     fn a_change_outside_the_schedule_keeps_the_countdown() {
         let before = Config::default();
-        let after = parse("[sounds]\npre_break = \"Ping\"\n").unwrap();
+        let after = parse("[keybindings]\nskip = \"s\"\n").unwrap();
         assert_ne!(before, after);
         assert_eq!(before.schedule, after.schedule);
 
@@ -1107,7 +1229,8 @@ mod tests {
         let home = TempDir::new("readme");
         std::fs::create_dir_all(home.0.join("Pictures")).unwrap();
         std::fs::write(home.0.join("Pictures/trail.jpg"), b"").unwrap();
-        let readme = include_str!("../../README.md");
+        // a checkout with CRLF line endings, as git gives on Windows, reads the same
+        let readme = include_str!("../../README.md").replace("\r\n", "\n");
         let examples: Vec<&str> = readme
             .split("```toml\n")
             .skip(1)
@@ -1167,6 +1290,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn config_path_prefers_an_absolute_xdg_config_home() {
         let path = |xdg: Option<&str>, home: Option<&str>| {

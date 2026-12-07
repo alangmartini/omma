@@ -1,0 +1,128 @@
+# omma config, for Windows. omma rereads this file a second or two after every save.
+#
+# Times are in whole seconds. A key you leave out keeps its default. A key omma
+# doesn't know, or a value out of range, is an error. The menu shows it, with
+# its line when it has one, and omma keeps its last good config, or the defaults
+# at startup. The keys at the top must come before the first [table] header,
+# because TOML puts every key below a header into that table.
+
+# Time between breaks, 1 to 86400 (24 h). The short interval must be less than
+# the long one.
+short_break_interval = 900   # 15 min
+long_break_interval  = 4500  # 75 min
+
+# How long a break lasts, 1 to 3600 (1 h). Each break in the lists at the end
+# can set its own.
+short_break_duration = 20
+long_break_duration  = 60
+
+# The warning shows up this long before a break, 0 to 600 (10 min). 0 shows no
+# warning.
+pre_break_warning = 10
+
+# Postpone pushes a break back by postpone_duration, 1 to 86400 (24 h).
+allow_postpone    = false
+postpone_duration = 300  # 5 min
+
+# true hides Skip and Postpone, so every break runs its full length.
+strict_break = false
+
+# true shuffles each list of breaks; false goes through them in order.
+random_order = true
+
+[smart_pause]
+# After idle_seconds (10 to 86400) without keyboard or mouse input the schedule
+# pauses. Once you're back the next break is a full interval away, and time away
+# at least as long as a long break counts as one.
+enabled      = true
+idle_seconds = 60
+
+[sounds]
+# A .wav sound by name, without its extension, from C:\Windows\Media, such as
+# "Windows Notify System Generic", "Windows Ding", "chimes", "chord", "ding",
+# "notify" or "tada". A .wav you add to ~\Music\omma works too. "" plays none.
+pre_break  = "Windows Notify System Generic"  # when the warning shows up
+post_break = "chimes"                         # when a break runs to its end
+
+[keybindings]
+# Shortcuts for the Skip and Postpone buttons on the break screen. A shortcut is
+# one key, either a single character or escape, space, enter, tab or delete,
+# after any of the modifiers ctrl, shift, alt and win, joined by +.
+# For example "s" or "ctrl+shift+s". Shift goes only with a letter, escape,
+# space, enter or delete. "" turns a shortcut off. With allow_postpone on, the
+# two must differ.
+skip     = "escape"
+postpone = "space"
+
+# The same for the warning, except that these work from any app while it shows,
+# so it never needs focus. Each needs ctrl or win, for example
+# "ctrl+shift+alt+space". "" turns one off.
+warning_skip     = ""
+warning_postpone = ""
+
+[do_not_disturb]
+# Holds a break back while a rule below holds. action = "skip" drops the break,
+# and "postpone" tries again after postpone_duration.
+action = "skip"
+
+# Apps, matched case-insensitively against part of the program's file name or
+# its description, for example ["zoom"].
+apps_running  = []
+apps_in_front = []  # only while the app is frontmost
+
+# These two need no permission on Windows.
+fullscreen    = false  # while the frontmost window is fullscreen
+window_titles = []     # case-insensitive regexes, e.g. ["Zoom Meeting"]
+
+# The breaks. Each has a name, and can set its own duration and a background
+# image: an existing file at an absolute path, or at one starting with ~/.
+#
+#   [[long_breaks]]
+#   name     = "Take a walk"
+#   duration = 300
+#   image    = "~/Pictures/trail.jpg"
+
+[[short_breaks]]
+name = "Gently close your eyes"
+
+[[short_breaks]]
+name = "Blink slowly a few times"
+
+[[short_breaks]]
+name = "Look at something 20 feet (6 m) away"
+
+[[short_breaks]]
+name = "Look far away, then at something near"
+
+[[short_breaks]]
+name = "Have some water"
+
+[[short_breaks]]
+name = "Relax your shoulders and drop them away from your ears"
+
+[[short_breaks]]
+name = "Stretch your neck gently from side to side"
+
+[[short_breaks]]
+name = "Check your posture and sit back comfortably"
+
+[[short_breaks]]
+name = "Unclench your jaw and relax your face"
+
+[[short_breaks]]
+name = "Stretch your wrists and fingers"
+
+[[long_breaks]]
+name = "Stand up and stretch your back and legs"
+
+[[long_breaks]]
+name = "Walk around for a while"
+
+[[long_breaks]]
+name = "Lean back at your seat and relax"
+
+[[long_breaks]]
+name = "Step away from the screen and look out a window"
+
+[[long_breaks]]
+name = "Walk over and refill your water"
